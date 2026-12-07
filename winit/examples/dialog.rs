@@ -1,7 +1,9 @@
 //! This example shows the capabilities of dialogs
-//! press 'N' to create a non modal dialog and 'M' to create a modal dialog
+//! press 'N' to create a non modal dialog and 'M' to create a modal dialog, 'D' deletes the last
+//! dialog. On touch screens, tap the upper half of a window to create a modal dialog and the lower
+//! half to create a non modal dialog.
 
-#[cfg(any(macos_platform, windows_platform, wayland_platform))]
+#[cfg(any(macos_platform, windows_platform, wayland_platform, ios_platform))]
 #[allow(deprecated)]
 fn main() -> Result<(), impl std::error::Error> {
     use std::collections::HashMap;
@@ -10,7 +12,7 @@ fn main() -> Result<(), impl std::error::Error> {
     use tracing::info;
     use winit::application::ApplicationHandler;
     use winit::dpi::{LogicalPosition, LogicalSize, Position};
-    use winit::event::{ElementState, KeyEvent, WindowEvent};
+    use winit::event::{ButtonSource, ElementState, KeyEvent, WindowEvent};
     use winit::event_loop::{ActiveEventLoop, EventLoop, OwnedDisplayHandle};
     use winit::raw_window_handle::HasRawWindowHandle;
     use winit::window::{Window, WindowAttributes, WindowId};
@@ -88,7 +90,7 @@ fn main() -> Result<(), impl std::error::Error> {
                     // the child windows are always placed at (0, 0) with size (200, 200) in the
                     // parent window, so we also can see this log when we move
                     // the cursor around (200, 200) in parent window.
-                    info!("cursor entered in the window {window_id:?}");
+                    println!("cursor entered in the window {window_id:?}");
                 },
                 WindowEvent::PointerMoved { .. } => {},
                 WindowEvent::KeyboardInput {
@@ -102,31 +104,7 @@ fn main() -> Result<(), impl std::error::Error> {
                 } => {
                     match code {
                         KeyCode::KeyN | KeyCode::KeyM => {
-                            let window_id = if let Some(dialog_id) = self.dialogs.last() {
-                                dialog_id
-                            } else {
-                                // The mainwindow must exist, otherwise the event_loop was ended
-                                &self.main_window.unwrap()
-                            };
-
-                            // Add a new Dialog
-                            let child_index = self.windows.len() - 1;
-                            let child_color =
-                                0xff000000 + 3_u32.pow((child_index + 2).rem_euclid(16) as u32);
-
-                            let parent_window = self.windows.get(window_id).unwrap();
-                            let child_window = spawn_dialog(
-                                parent_window.surface.window().as_ref(),
-                                event_loop,
-                                child_index,
-                                matches!(code, KeyCode::KeyM),
-                            );
-                            let child_id = child_window.id();
-                            self.dialogs.push(child_id);
-                            self.windows.insert(
-                                child_id,
-                                WindowData::new(&self.context, child_window, child_color),
-                            );
+                            self.add_dialog(event_loop, matches!(code, KeyCode::KeyM));
                         },
                         KeyCode::KeyD => {
                             // Delete
@@ -152,8 +130,44 @@ fn main() -> Result<(), impl std::error::Error> {
                         }
                     }
                 },
+                // Keyboard input isn't available everywhere (e.g. on iOS), so a tap also creates
+                // a dialog: modal in the upper half of the window, non modal in the lower half.
+                WindowEvent::PointerButton { state: ElementState::Released, position, .. } => {
+                    println!("Pointerbutton: Released");
+                    let Some(window) = self.windows.get(&window_id) else { return };
+                    let height = window.surface.window().surface_size().height as f64;
+                    let modal = position.y < height / 2.0;
+                    self.add_dialog(event_loop, modal);
+                },
                 _ => (),
             }
+        }
+    }
+
+    impl Application {
+        /// Adds a new dialog on top of the last dialog, or on the main window if there is none.
+        fn add_dialog(&mut self, event_loop: &dyn ActiveEventLoop, modal: bool) {
+            let window_id = if let Some(dialog_id) = self.dialogs.last() {
+                dialog_id
+            } else {
+                // The mainwindow must exist, otherwise the event_loop was ended
+                &self.main_window.unwrap()
+            };
+
+            let child_index = self.windows.len() - 1;
+            let child_color = 0xff000000 + 3_u32.pow((child_index + 2).rem_euclid(16) as u32);
+
+            let parent_window = self.windows.get(window_id).unwrap();
+            let child_window = spawn_dialog(
+                parent_window.surface.window().as_ref(),
+                event_loop,
+                child_index,
+                modal,
+            );
+            let child_id = child_window.id();
+            self.dialogs.push(child_id);
+            self.windows
+                .insert(child_id, WindowData::new(&self.context, child_window, child_color));
         }
     }
 
@@ -193,10 +207,10 @@ fn main() -> Result<(), impl std::error::Error> {
     }))
 }
 
-#[cfg(not(any(macos_platform, windows_platform, wayland_platform)))]
+#[cfg(not(any(macos_platform, windows_platform, wayland_platform, ios_platform)))]
 fn main() {
     panic!(
-        "This example is supported only on wayland, macOS, and Windows, with the `rwh_06` feature \
-         enabled."
+        "This example is supported only on wayland, macOS, Windows and iOS, with the `rwh_06` \
+         feature enabled."
     );
 }
